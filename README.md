@@ -1,22 +1,29 @@
-# Watch Later Home
+# FlowTube
 
-A tiny Firefox-based browser extension that makes YouTube open your **Watch Later**
-playlist instead of the recommendation feed, and hides recommended videos elsewhere.
-Works in Firefox and other Firefox-based browsers such as Zen Browser.
+A small Firefox-based browser extension that puts your **Watch Later** videos on
+YouTube's homepage in place of the recommendation feed, and hides recommended videos
+elsewhere. Works in Firefox and other Firefox-based browsers such as Zen Browser.
 
 ## What it does
 
-- Visiting `youtube.com` (or clicking the YouTube logo / Home) redirects to
+- On `youtube.com`, the home recommendation grid is replaced with native-looking
+  cards built from your Watch Later list: thumbnail, duration, progress bar, title,
+  channel, and view/age metadata. Clicking a card opens the video.
+- If Watch Later cannot be loaded (for example, you are logged out or the request
+  fails), the homepage falls back to redirecting to
   `https://www.youtube.com/playlist?list=WL`.
-- The Watch Later playlist page keeps only the playlist: the right-hand
-  secondary column is hidden.
-- On video pages, the recommended-videos column (`#related`) is hidden. The
-  Watch Later playlist panel stays visible while watching with `?list=WL`.
-- Works with YouTube's single-page navigation (home → video → back → home),
-  not just on a fresh page load.
+- The Watch Later playlist page keeps only the playlist: the right-hand secondary
+  column is hidden.
+- On video pages, the recommended-videos column (`#related`) and the watch-next
+  secondary renderer are hidden. The Watch Later playlist panel stays visible while
+  watching with `?list=WL`.
+- Works with YouTube's single-page navigation (home → video → Home/logo → home), not
+  just on a fresh page load.
 
-It does not use any external servers or APIs, and it does not collect or send
-any data. Watch Later is loaded by YouTube itself using your existing login.
+It does not use any external servers or third-party APIs, and it does not collect
+or send any data. The Watch Later list is requested from YouTube's own web endpoint
+using your existing logged-in session in the page. There are no extra extension
+permissions and no background script.
 
 ## Install (development / temporary)
 
@@ -24,7 +31,7 @@ any data. Watch Later is loaded by YouTube itself using your existing login.
 2. Click **Load Temporary Add-on…**.
 3. Select `manifest.json` inside this folder.
 4. Open a new tab and go to `https://www.youtube.com/`. You must be logged in
-   to see your Watch Later playlist.
+   to load your Watch Later videos.
 
 Temporary add-ons are removed when Firefox restarts. For a permanent install
 the extension has to be signed through
@@ -46,35 +53,55 @@ restart. For a permanent install, sign the extension through addons.mozilla.org
 (an unlisted/self-distributed add-on is enough for personal use) and install the
 signed `.xpi` from Zen's Add-ons Manager with **Install Add-on From File…**.
 
-Logged out, YouTube opens `/playlist?list=WL` but shows "The playlist does not
-exist." because Watch Later is tied to an account.
+Logged out, Watch Later cannot be loaded; the extension falls back to
+`/playlist?list=WL`, where YouTube shows "The playlist does not exist." because
+Watch Later is tied to an account.
 
 ## Files
 
 | File | Purpose |
 | --- | --- |
 | `manifest.json` | Firefox Manifest V3 definition, content script registration |
-| `content.js` | Redirects home to Watch Later, handles SPA navigation, toggles page state classes |
-| `content.css` | Hides the home feed while redirecting and hides recommendation columns |
+| `content.js` | Page state classes, SPA navigation, fallback redirect to Watch Later |
+| `content.css` | Hides the home feed until Watch Later cards are ready, and hides recommendation columns |
+| `feed.js` | MAIN-world script: loads Watch Later using YouTube's session, hooks home feed data, injects native cards |
+| `feed-core.js` | Pure helpers for parsing Watch Later responses, building cards, cache, and hashing |
 | `icons/` | Extension icons |
 | `README.md` | This file |
 
 ## How it works
 
-- `content.js` runs at `document_start` on `youtube.com`.
-- When the path is `/`, it calls `location.replace()` to go to the Watch
-  Later playlist (`list=WL`). If the user reaches `/` through YouTube's
-  in-app navigation, the same check runs on `yt-navigate-*` events and a
-  250 ms interval.
-- On `/playlist?list=WL`, `html.wlh-on-wl` is set so CSS can hide the
-  secondary column.
-- Recommendation videos on watch pages are hidden purely with CSS.
+- At `document_start`, `content.js` runs in the normal isolated content-script
+  world and `feed.js` (with `feed-core.js`) runs in the page's MAIN world. Both run
+  only on `youtube.com`.
+- On the homepage, `feed.js` reads a cached Watch Later snapshot from the page's
+  `localStorage` (`wlh:watch-later:v1`) so cards can be ready before YouTube renders,
+  and refreshes the list in the background from YouTube's `/youtubei/v1/browse`
+  endpoint (the `VLWL` playlist plus continuation pages, up to 500 videos). It
+  authenticates to that same-origin endpoint with a short-lived `SAPISIDHASH`
+  header derived in-page from the existing YouTube session.
+- The Watch Later videos are converted into the same `lockupViewModel` cards
+  YouTube uses for home videos. `feed.js` hooks `window.ytInitialData` and
+  `yt-page-data-fetched` to replace the home `richGridRenderer` contents before
+  they render. The page stays hidden until the replacement is ready
+  (`html.wlh-ready`), so native recommendations do not flash.
+- If the homepage is not ready within 20 seconds, or Watch Later cannot be loaded
+  and no cache is available, `content.js` redirects to
+  `https://www.youtube.com/playlist?list=WL`.
+- On `/playlist?list=WL`, `html.wlh-on-wl` lets CSS hide the secondary column.
+  Recommendation videos on watch pages are hidden purely with CSS.
 
 ## Limitations
 
-- Requires being logged in to YouTube; logged out, Watch Later shows "The playlist
-  does not exist." or a sign-in prompt.
-- YouTube changes its DOM occasionally; the CSS selectors (`#related`,
-  `ytd-watch-next-secondary-results-renderer`, `ytd-browse[page-subtype=...]`)
-  may need updating if YouTube redesigns those parts.
+- Requires being logged in to YouTube. Logged out, the extension falls back to the
+  Watch Later playlist URL, which shows "The playlist does not exist." or a sign-in
+  prompt.
+- YouTube's internal web endpoint and renderer data formats are not a stable public
+  API. The Watch Later response shape (`lockupViewModel`, continuation items) and
+  the DOM selectors (`#related`, `ytd-watch-next-secondary-results-renderer`,
+  `ytd-browse[page-subtype=...]`) can change without notice.
+- The injected home grid is finite (up to 500 Watch Later videos); it does not
+  implement YouTube's infinite-scroll continuation. Cards link to videos and show
+  progress/duration, but do not include every home-feed menu or hover action.
+- Watch Later changes made elsewhere appear after the next homepage refresh.
 - `m.youtube.com` (mobile site) is not covered.

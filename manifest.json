@@ -1,11 +1,11 @@
 {
   "manifest_version": 3,
-  "name": "Watch Later Home",
+  "name": "FlowTube",
   "version": "0.1.0",
-  "description": "Opens your Watch Later playlist as the YouTube homepage and hides recommended videos.",
+  "description": "Shows your Watch Later videos on YouTube's homepage and hides recommendations.",
   "browser_specific_settings": {
     "gecko": {
-      "id": "watch-later-home@local",
+      "id": "flowtube@local",
       "strict_min_version": "140.0",
       "data_collection_permissions": {
         "required": ["none"]
@@ -26,6 +26,15 @@
       "css": ["content.css"],
       "js": ["content.js"],
       "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://youtube.com/*"
+      ],
+      "js": ["feed-core.js", "feed.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
     }
   ]
 }

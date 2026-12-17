@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "Watch Later Home",
+  "version": "0.1.0",
+  "description": "Opens your Watch Later playlist as the YouTube homepage and hides recommended videos.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "watch-later-home@local",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    }
+  },
+  "icons": {
+    "48": "icons/icon-48.png",
+    "96": "icons/icon-96.png",
+    "128": "icons/icon-128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://youtube.com/*"
+      ],
+      "css": ["content.css"],
+      "js": ["content.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

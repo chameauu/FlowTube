@@ -1,0 +1,26 @@
+/*
+ * Watch Later Home - styles
+ *
+ * 1. Hide recommendations in the watch page sidebar (#related) but keep the
+ *    Watch Later playlist panel when watching with ?list=WL.
+ * 2. Keep the home feed invisible while the redirect to Watch Later is in
+ *    flight (avoids a flash of recommendations).
+ * 3. On the Watch Later playlist page hide the secondary (right) column.
+ */
+
+/* 1. Recommended videos on watch pages */
+#related,
+ytd-watch-next-secondary-results-renderer {
+  display: none !important;
+}
+
+/* 2. Home page while redirecting */
+html.wlh-home ytd-browse[page-subtype="home"] {
+  display: none !important;
+}
+
+/* 3. Watch Later playlist page: remove right column (recommendations/ads) */
+html.wlh-on-wl ytd-browse[page-subtype="playlist"] #secondary,
+html.wlh-on-wl ytd-browse[page-subtype="playlist"] ytd-watch-next-secondary-results-renderer {
+  display: none !important;
+}

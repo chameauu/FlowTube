@@ -1,0 +1,14 @@
+{
+  "name": "watch-later-home",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Firefox extension that opens YouTube's Watch Later playlist as the homepage and hides recommendations.",
+  "scripts": {
+    "lint": "web-ext lint --source-dir . --ignore-files package.json package-lock.json README.md node_modules AGENTS.md AGENTS.template.md PLAN.md PROGRESS.md notes understanding tests .gitignore",
+    "start": "web-ext run --source-dir .",
+    "build": "web-ext build --source-dir . --ignore-files package.json package-lock.json README.md node_modules AGENTS.md AGENTS.template.md PLAN.md PROGRESS.md notes understanding tests .gitignore web-ext-artifacts"
+  },
+  "devDependencies": {
+    "web-ext": "^10.10.0"
+  }
+}

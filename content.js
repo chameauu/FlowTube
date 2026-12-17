@@ -3,9 +3,11 @@
 
   const WATCH_LATER_URL = 'https://www.youtube.com/playlist?list=WL';
   const REDIRECT_RETRY_MS = 1000;
+  const HOME_WAIT_TIMEOUT_MS = 20000;
   const POLL_MS = 250;
 
   let redirectPending = false;
+  let homeSince = 0;
 
   function isHome() {
     const path = location.pathname;
@@ -33,14 +35,36 @@
 
   function sync() {
     const root = document.documentElement;
+    if (!root) return;
     const home = isHome();
 
-    if (root) {
-      root.classList.toggle('wlh-home', home);
-      root.classList.toggle('wlh-on-wl', isWatchLaterPage());
+    root.classList.toggle('wlh-home', home);
+    root.classList.toggle('wlh-on-wl', isWatchLaterPage());
+
+    if (!home) {
+      root.classList.remove('wlh-ready');
+      root.classList.remove('wlh-fallback');
+      homeSince = 0;
+      redirectPending = false;
+      return;
     }
 
-    if (home) redirectToWatchLater();
+    if (!homeSince) homeSince = Date.now();
+
+    if (root.classList.contains('wlh-fallback')) {
+      redirectToWatchLater();
+      return;
+    }
+
+    // If the main-world feed script never became ready, do not leave the home
+    // page hidden forever: fall back to the Watch Later playlist page.
+    if (
+      !root.classList.contains('wlh-ready') &&
+      Date.now() - homeSince >= HOME_WAIT_TIMEOUT_MS
+    ) {
+      root.classList.add('wlh-fallback');
+      redirectToWatchLater();
+    }
   }
 
   // YouTube is a single-page app: the content script is only injected on a

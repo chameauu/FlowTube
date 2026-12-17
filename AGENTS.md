@@ -1,54 +1,66 @@
-# AGENTS.md — Watch Later Home
+# AGENTS.md — FlowTube
 
 > Operating manual for every agent working in this workspace. Read it before changing code.
 >
 > `PLAN.md` defines what we are building and in what order. `PROGRESS.md` records where we
 > are. `notes/` holds the evidence. This file defines how we work.
 >
-> **Status:** Phase 0 (scaffold + MVP implementation) complete and `web-ext lint` passes with
-> 0 errors / 1 warning; Phase 1 (in-Firefox verification) in progress.
+> **Status:** Branch `experiment/watch-later-home-grid` implements Phase 3 home-feed
+> injection: unit tests and lint pass; Firefox/Zen headless checks pass with seeded cache;
+> signed-in live Watch Later verification pending.
 
 ---
 
 ## 1. Mission
 
-**Watch Later Home** is a small Firefox Manifest V3 extension that makes YouTube's homepage
-open the user's Watch Later playlist and hides recommended videos.
+**FlowTube** is a small Firefox Manifest V3 extension that shows the user's
+Watch Later videos in YouTube's native homepage grid in place of the recommendation feed,
+hides recommended videos, and falls back to the Watch Later playlist page when Watch Later
+cannot be loaded.
 
 It exists to deliver a concrete capability:
 
-- Visiting `https://www.youtube.com/` (or clicking the YouTube logo / Home inside the SPA)
-  lands on `https://www.youtube.com/playlist?list=WL`.
+- Visiting `https://www.youtube.com/` (or returning to home through the SPA) shows cards
+  built from the user's Watch Later list in the home grid, with no native recommendations.
+- Cards are native `lockupViewModel` items (thumbnail, duration, progress, title, channel,
+  stats, click-through).
+- If Watch Later cannot be loaded (logged out, fetch/parse failure, no cache), home
+  redirects to `https://www.youtube.com/playlist?list=WL`.
 - The Watch Later playlist page shows only the playlist, with the secondary (right) column
   hidden.
 - Video pages do not show recommended videos (`#related`), while the Watch Later playlist
   panel stays visible when watching with `?list=WL`.
-- No backend, no data collection, no external requests; YouTube's own logged-in session
-  loads the playlist.
+- No backend, no third-party requests, no data collection, no manifest permissions, no
+  background script; YouTube's own logged-in session supplies the playlist and the
+  same-origin Innertube request runs from the page.
 
 Success means a fresh checkout can run:
 
 ```bash
 npm install
+npm test
 npm run lint
 npm start
 ```
 
 and produce a Firefox window with the extension loaded by `web-ext run`; navigating to
-`https://www.youtube.com/` while logged in opens the Watch Later playlist with no
-recommendations shown. (Being logged in to YouTube is a user prerequisite, not a manual
-step the extension can remove.)
+`https://www.youtube.com/` while logged in shows only Watch Later cards in the home grid
+with no recommendations, while a logged-out session falls back to the Watch Later playlist
+URL. (Being logged in to YouTube is a user prerequisite, not a manual step the extension
+can remove.)
 
 **Non-goals**
 
-- Injecting/synthesizing Watch Later cards into YouTube's native home grid (LaterFeed-style
-  background fetching). The chosen design is a redirect to the Watch Later playlist page.
-- Reading Watch Later through the YouTube Data API, OAuth, or background network scraping.
+- Background scripts/event pages, a backend, or server-side fetching.
+- Reading Watch Later through the YouTube Data API, OAuth, cookie export, or any
+  third-party network request.
 - Replacing YouTube's playlist UI with a custom grid, sorting, filtering, or shuffle.
+- Infinite-scroll continuation or full hover/menu/action parity for injected home cards
+  (current cap: 500 Watch Later videos, finite grid).
 - Hiding comments, Shorts elsewhere, subscriptions, or other YouTube surfaces unless
   explicitly requested.
 - Chrome/Edge support, `m.youtube.com`, or YouTube Music.
-- Any accounts, telemetry, sync, or storage.
+- Any accounts, telemetry, sync, or remote storage.
 
 ---
 
@@ -57,8 +69,11 @@ step the extension can remove.)
 | Path | Role | Rule |
 |---|---|---|
 | `manifest.json` | Extension manifest (MV3, Firefox) | Only place extension metadata, permissions, and content-script registration live |
-| `content.js` | Content script: home redirect, SPA navigation, state classes | Only place navigation logic changes |
-| `content.css` | Hides recommendations/home feed/secondary column | Only place hiding rules change |
+| `content.js` | Isolated content script: page state classes, SPA sync, fallback redirect | Only place route/fallback logic changes |
+| `content.css` | Hides home until ready, recommendations, and WL-page secondary column | Only place hiding rules change |
+| `feed.js` | MAIN-world content script: Watch Later fetch, cache, feed-data hooks, card injection | Only place home grid injection/network logic changes |
+| `feed-core.js` | Pure UMD helpers: parsing, card building, grid replacement, cache, hash | Keep deterministic and Node-testable; no DOM/page globals |
+| `tests/` | Node unit tests (`tests/unit/*.test.js`) | Deterministic, no network, small fixtures only |
 | `icons/` | Extension icons (48, 96, 128 px PNG) | Static assets |
 | `package.json`, `package-lock.json` | Dev tooling (`web-ext`) scripts and pins | Not shipped in the extension package |
 | `README.md` | User-facing deliverable documentation | Follow §17; no internal status/plan references |
@@ -73,8 +88,9 @@ step the extension can remove.)
 Anything else at the workspace root is **out of scope and read-only** unless the user says
 otherwise.
 
-The workspace root **is a git repository** (initialized 2026-12-17, branch `main`, no remote,
-no commits yet). Never add a remote, commit, or push without explicit user instruction.
+The workspace root **is a git repository** (initialized 2026-12-17; `main` holds the
+redirect MVP, current experiment on `experiment/watch-later-home-grid`; no remote).
+Never add a remote, commit, or push without explicit user instruction.
 
 ---
 
@@ -126,12 +142,19 @@ Commit rules:
 ```text
 YouTube tab (https://www.youtube.com/*)
         │
-        │ content.js + content.css installed at document_start
+        │ two content_scripts entries installed at document_start:
+        │   isolated: content.css + content.js
+        │   MAIN:     feed-core.js + feed.js
         ▼
 ┌──────────────────────────────────────────────────────────────┐
 │ path is "/"                                                  │
-│   → html.wlh-home (CSS hides home browse view)               │
-│   → location.replace("/playlist?list=WL")                    │
+│   → MAIN hooks ytInitialData / yt-page-data-fetched          │
+│   → reads localStorage cache, splices richGridRenderer with  │
+│     native lockupViewModel cards; marks html.wlh-ready       │
+│   → refreshes via same-origin /youtubei/v1/browse (VLWL)     │
+│   → CSS hides home until ready (html.wlh-home:not(.wlh-ready))│
+│   → on failure/no cache/timeout: html.wlh-fallback            │
+│     → content.js location.replace("/playlist?list=WL")       │
 ├──────────────────────────────────────────────────────────────┤
 │ path is "/playlist" with ?list=WL                            │
 │   → html.wlh-on-wl (CSS hides #secondary right column)       │
@@ -142,26 +165,30 @@ YouTube tab (https://www.youtube.com/*)
 │   → playlist panel (ytd-playlist-panel-renderer) stays shown  │
 ├──────────────────────────────────────────────────────────────┤
 │ SPA navigation: yt-navigate-start/finish, yt-page-data-updated│
-│ popstate, hashchange, 250 ms poll → sync()                   │
+│ popstate, hashchange, 250 ms/500 ms polls → sync/route        │
 └──────────────────────────────────────────────────────────────┘
 ```
 
-1. **Browser-side only.** No background script, no server, no external network calls, no
-   permissions beyond the content-script host matches. Everything runs in the YouTube tab.
-2. **One navigation mechanism.** Home is redirected with `location.replace()` to the Watch
-   Later playlist URL. Do not add a parallel `declarativeNetRequest` / webRequest redirect
-   unless it replaces this path and the old one is removed.
-3. **Use YouTube's own session.** Watch Later is loaded by YouTube with the user's existing
-   login. Never call the YouTube Data API (it cannot read `WL` anyway), never read/export
-   cookies or credentials.
-4. **CSS hides, JS routes.** UI suppression belongs in `content.css`; `content.js` only
-   tracks path/state and navigates.
-5. **No flash of recommendations.** The home view stays hidden (`.wlh-home`) while the
-   redirect is in flight, and the redirect is retried on SPA navigation and a poll.
+1. **Browser-side only.** No background script, no server, no third-party requests, no
+   manifest permissions beyond the content-script host matches. Everything runs in the
+   YouTube tab.
+2. **Native grid first, redirect as fallback.** Home injects Watch Later cards into
+   `richGridRenderer.contents`; only when data is unavailable does `content.js` fall back
+   to `location.replace()` to the Watch Later playlist URL. Do not add a parallel
+   `declarativeNetRequest` / webRequest path.
+3. **Use YouTube's own session.** Watch Later is loaded in-page from the same-origin
+   `/youtubei/v1/browse` endpoint with the page's `ytcfg` context and a transient
+   `SAPISIDHASH` header derived from `SAPISID`. Never call the YouTube Data API (it cannot
+   read `WL`), export cookies/tokens, or send session material anywhere else.
+4. **CSS hides, JS routes/replaces.** UI suppression belongs in `content.css`; `content.js`
+   tracks path/state and redirects; `feed.js` patches page data and injects cards.
+5. **No flash of recommendations.** The home view stays hidden (`html.wlh-home` without
+   `wlh-ready`) while cache/fetch/injection is in flight; fallback redirect is retried on
+   SPA navigation and a poll.
 6. **Least privilege.** Keep manifest permissions empty unless a feature provably requires
-   one; any new permission is a decision-log entry.
-7. **Test every boundary.** A selector or navigation change is not done until it is verified
-   in Firefox (see §9), not merely linted.
+   one; any new permission is a decision-log entry. Cache is `localStorage` metadata only.
+7. **Test every boundary.** A selector, data hook, or fetch change is not done until it is
+   verified in Firefox (and Zen where applicable; see §9), not merely linted.
 
 If a task cannot fit these principles, stop and raise it. Do not add a parallel path to
 avoid fixing the current one.
@@ -171,27 +198,43 @@ avoid fixing the current one.
 ## 7. Domain rules
 
 - **Home identity.** Home means `location.pathname === '/'` (or empty). Do not redirect
-  `/feed/subscriptions`, `/feed/library`, `/watch`, `/results`, or other paths unless the
-  user explicitly requests it and `PLAN.md` is updated.
+  or inject on `/feed/subscriptions`, `/feed/library`, `/watch`, `/results`, or other paths
+  unless the user explicitly requests it and `PLAN.md` is updated.
 - **Watch Later identity.** The Watch Later playlist is `/playlist?list=WL`
   (`pathname === '/playlist'` and query param `list === 'WL'`). `WL` is a per-user list
   resolved by YouTube; it requires an authenticated session and must never be treated as a
   public playlist ID.
+- **Home feed injection.** On home, MAIN-world `feed.js` hooks `window.ytInitialData` and
+  captures `yt-page-data-fetched`, then replaces `richGridRenderer.contents` with
+  `richItemRenderer` cards wrapping `lockupViewModel` (`LOCKUP_CONTENT_TYPE_VIDEO`) via
+  `feed-core.js`. Keep the `html.wlh-ready` marker tied to successful replacement; never
+  reveal native home recommendations while waiting. The grid is finite (cap 500 videos).
+- **Cache and reload.** Cache only video metadata/progress in `localStorage` under
+  `wlh:watch-later:v1` with a version check. Refresh from the page's Innertube browse
+  endpoint (`VLWL` + continuations) on home; use the hash/reload guard to avoid reload
+  loops. Never store cookies, tokens, or session headers in cache.
+- **Fallback.** When Watch Later cannot be loaded and no cache is available, or when home
+  is not ready in time, `content.js` marks `wlh-fallback` and calls
+  `location.replace('https://www.youtube.com/playlist?list=WL')` (guarded, retry reset).
 - **Watch Later page.** Only the playlist column should be visible; the right-hand
   `#secondary` column is hidden. Do not hide the playlist header or video list.
 - **Watch pages.** `#related` and `ytd-watch-next-secondary-results-renderer` are hidden
   everywhere. The playlist panel (`ytd-playlist-panel-renderer` / `#playlist`) must remain
   visible when it exists, so users can continue through Watch Later.
 - **SPA navigation.** YouTube does not reload the document when navigating in-app. Any new
-  route check must run from `sync()` and be triggered by `yt-navigate-start`,
-  `yt-navigate-finish`, `yt-page-data-updated`, `popstate`, `hashchange`, and the 250 ms
-  poll. A fresh `document_start` check alone is not sufficient.
+  route check must run from `sync()`/route handlers and be triggered by `yt-navigate-start`,
+  `yt-navigate-finish`, `yt-page-data-updated`, `popstate`, `hashchange`, and the poll. A
+  fresh `document_start` check alone is not sufficient; home injection must therefore also
+  handle `ytInitialData` hooks and `yt-page-data-fetched` on SPA re-entry.
 - **Login and consent pages.** The extension does not attempt to bypass sign-in or consent
   screens; if YouTube presents one, the page is outside the extension's control.
-- **No data.** There is no storage, no network request from the extension, no telemetry,
-  and `data_collection_permissions.required` stays `["none"]`.
-- **Selector changes.** CSS selectors are tied to YouTube renderer names that can change
-  without notice. When changing one, update the comments in `content.css`, verify in
+- **Data and network.** The extension stores only local Watch Later metadata/progress and
+  makes only same-origin YouTube `/youtubei/v1/browse` requests with the page's own session
+  (transient `SAPISIDHASH` header). No third-party requests, telemetry, or account data;
+  `data_collection_permissions.required` stays `["none"]`.
+- **Schema and selector changes.** CSS selectors, `lockupViewModel` fields, continuation
+  wrappers (`continuationItemViewModel`), and home data event payloads are tied to YouTube
+  internals that can change without notice. When changing one, update comments, verify in
   Firefox, and record the evidence in `notes/`.
 
 ---
@@ -222,20 +265,22 @@ avoid fixing the current one.
 
 - Lint: `npm run lint` (manifest + source validation). Must report 0 errors; warnings must
   be triaged in `PROGRESS.md`.
-- Unit tests (when pure logic is added, e.g. URL/path helpers): `tests/unit/` using Node's
-  built-in `node --test`; deterministic, no network.
-- End-to-end verification: Firefox with the extension loaded (temporary add-on via
-  `about:debugging` or `npm start`, or a scripted temporary profile). Manual/browser checks
-  are the current E2E layer; no automated E2E suite is installed yet.
+- Unit tests: `npm test` runs `node --test tests/unit/*.test.js` (deterministic, no
+  network) covering `feed-core.js` parsing/card/grid/cache helpers.
+- End-to-end verification: Firefox and Zen with the extension loaded (temporary add-on via
+  `about:debugging`, `npm start`, or scripted headless profiles). Automated common-path
+  checks use seeded `localStorage` cache with logged-out sessions so far; signed-in live
+  Watch Later fetch is a manual/browser check until verified.
 - Packaging: `npm run build` must produce a package containing only `manifest.json`,
-  `content.js`, `content.css`, and `icons/`.
+  `content.js`, `feed-core.js`, `feed.js`, `content.css`, and `icons/`.
 - Small committed fixtures only. Never download test data at runtime.
 
 ### 8.3 Configuration
 
 - Configuration is limited to `manifest.json` and constants at the top of `content.js`
-  (`WATCH_LATER_URL`, timers). No `.env` file is needed; secrets must never appear in
-  committed files.
+  (`WATCH_LATER_URL`, timers), `feed-core.js` (`CACHE_KEY`, limits), and `feed.js`
+  (headers/timeouts). No `.env` file is needed; secrets must never appear in committed
+  files.
 - The extension must run with no user configuration.
 
 ---
@@ -246,24 +291,27 @@ avoid fixing the current one.
 helpers): write the failing test first, record the failure, implement the smallest change
 that passes, then record the final command and result in the phase note.
 
-**DOM/browser behavior** is verified in Firefox; every CSS selector or redirect change must
-be checked against a live page (logged-in Watch Later, plus logged-out redirect) and the
-evidence recorded in `notes/`.
+**DOM/browser behavior** is verified in Firefox (and Zen where applicable); every CSS
+selector, home data hook, or fetch/injection change must be checked against a live page
+(logged-out fallback and seeded-cache home injection; signed-in Watch Later when available)
+and the evidence recorded in `notes/`.
 
 | Layer | Location | Requirements |
 |---|---|---|
 | Lint | `npm run lint` | 0 errors; warnings triaged |
-| Unit | `tests/unit/` (when added) | `node --test`, no network, deterministic |
-| End-to-end | Firefox (`about:debugging` / `npm start` / scripted profile) | Home redirects to `list=WL`; watch page `#related` hidden; playlist panel stays; SPA home click redirects again |
+| Unit | `tests/unit/*.test.js` via `npm test` | `node --test`, no network, deterministic |
+| End-to-end | Firefox/Zen (`about:debugging` / `npm start` / scripted profile) | Home renders Watch Later cards or redirects to `list=WL`; home has no native recommendations; watch page `#related` hidden; playlist panel stays; SPA home click renders cards; card click opens video |
 | Package | `npm run build` | Output contains only manifest, JS, CSS, icons |
 
 Rules:
 
-- Every bug fix starts with a regression test (or, for DOM-only selectors, a documented
-  reproduction in `notes/`) that fails for the right reason.
+- Every bug fix starts with a regression test (or, for DOM-only selectors/events, a
+  documented reproduction in `notes/`) that fails for the right reason.
 - No skipped tests, weakened assertions, or deleted tests to make a build pass.
 - A claim of "working" requires a command and output in `notes/`.
 - A gate passes from a clean state, not from the developer's current state.
+- Live signed-in fetch is not claimed until verified with an authenticated session; seeded
+  cache checks prove rendering/injection only.
 
 ---
 
@@ -271,12 +319,17 @@ Rules:
 
 - Never commit credentials, private keys, tokens, or connection strings.
 - Do not print secrets in logs, test output, or notes.
-- The extension must never read, copy, or transmit YouTube cookies, session tokens, or
-  account data; it relies only on YouTube's own page session.
-- The extension makes no network requests and stores no data. Adding either requires
-  explicit approval and a `PLAN.md` / `PROGRESS.md` update.
+- The extension must never export, persist, log, or transmit YouTube cookies, session
+  tokens, or account data. The only cookie value read is `SAPISID` (or
+  `__Secure-3PAPISID`/`__Secure-1PAPISID`) in-page to compute a transient `SAPISIDHASH`
+  Authorization header for the same-origin YouTube request; do not message or cache it.
+- Network access is limited to same-origin YouTube `/youtubei/v1/browse` requests from the
+  page with its existing session. No third-party services, analytics, or telemetry.
+  `localStorage` cache (`wlh:watch-later:v1`) holds only video metadata/progress.
+- Any new network endpoint, storage, or permission requires explicit approval and a
+  `PLAN.md` / `PROGRESS.md` update.
 - Manifest host matches stay limited to `https://www.youtube.com/*` and
-  `https://youtube.com/*`; do not widen matches to all sites.
+  `https://youtube.com/*`; do not widen matches to all sites or add permissions.
 - If a committed secret is found anywhere in the workspace, stop and report it. Do not copy
   it, and do not rewrite history to remove it without explicit approval.
 
@@ -337,6 +390,7 @@ These commands are the supported interface. Keep them working and keep them docu
 | Command | Purpose |
 |---|---|
 | `npm install` | Install dev tooling (`web-ext`) |
+| `npm test` | Run deterministic Node unit tests (`node --test`) |
 | `npm run lint` | Validate manifest and sources with `web-ext lint` |
 | `npm start` | Launch Firefox with the extension loaded via `web-ext run` |
 | `npm run build` | Package the extension into `web-ext-artifacts/` |
@@ -345,6 +399,7 @@ These commands are the supported interface. Keep them working and keep them docu
 Direct commands invoked by tooling:
 
 ```bash
+npm test
 npm run lint
 npm run build
 ```
@@ -362,8 +417,9 @@ A change is done only when all of these are true:
       changes, the live Firefox check is recorded in `notes/`.
 - [ ] Lint passes locally (`npm run lint`, 0 errors).
 - [ ] Manifest/config validation passes (permissions, matches, `data_collection_permissions`).
-- [ ] End-to-end check in Firefox passes for the touched behavior (redirect, playlist page,
-      watch page, SPA navigation as applicable).
+- [ ] End-to-end check in Firefox (and Zen where applicable) passes for the touched
+      behavior (home injection/fallback, playlist page, watch page, SPA navigation,
+      card click as applicable).
 - [ ] No secret, generated artifact (`node_modules/`, `web-ext-artifacts/`, `.xpi`/`.zip`),
       cache, or downloaded dataset is staged.
 - [ ] `PLAN.md` and `PROGRESS.md` reflect reality.

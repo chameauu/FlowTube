@@ -11,6 +11,7 @@
 ![Firefox](https://img.shields.io/badge/Firefox-140%2B-FF7139?style=flat-square)
 ![Zen Browser](https://img.shields.io/badge/Zen%20Browser-compatible-FF7139?style=flat-square)
 ![Permissions](https://img.shields.io/badge/permissions-none-brightgreen?style=flat-square)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green?style=flat-square)](./LICENSE)
 
 FlowTube is a Firefox Manifest V3 extension for Firefox and Firefox-based browsers such as Zen Browser. It replaces YouTube's homepage recommendation grid with cards from your Watch Later playlist and hides recommendations across the site.
 

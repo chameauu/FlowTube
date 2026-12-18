@@ -2,11 +2,12 @@
   "name": "flowtube",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "FlowTube — Firefox extension that shows Watch Later videos on YouTube's homepage and hides recommendations.",
   "scripts": {
-    "lint": "web-ext lint --source-dir . --ignore-files package.json package-lock.json README.md node_modules AGENTS.md AGENTS.template.md PLAN.md PROGRESS.md notes understanding tests .gitignore",
+    "lint": "web-ext lint --source-dir . --ignore-files LICENSE .agents skills-lock.json package.json package-lock.json README.md node_modules AGENTS.md AGENTS.template.md PLAN.md PROGRESS.md notes understanding tests .gitignore",
     "start": "web-ext run --source-dir .",
-    "build": "web-ext build --overwrite-dest --source-dir . --ignore-files package.json package-lock.json README.md node_modules AGENTS.md AGENTS.template.md PLAN.md PROGRESS.md notes understanding tests .gitignore web-ext-artifacts",
+    "build": "web-ext build --overwrite-dest --source-dir . --ignore-files LICENSE .agents skills-lock.json package.json package-lock.json README.md node_modules AGENTS.md AGENTS.template.md PLAN.md PROGRESS.md notes understanding tests .gitignore web-ext-artifacts",
     "test": "node --test tests/unit/*.test.js"
   },
   "devDependencies": {

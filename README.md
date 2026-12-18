@@ -108,6 +108,7 @@ npm start       # Launch Firefox with FlowTube loaded
 | `.github/workflows/ci.yml` | GitHub Actions test, lint, and build workflow |
 | `package.json` | Development scripts and the `web-ext` dependency |
 | `README.md` | Project documentation |
+| `LICENSE` | MIT License |
 
 ## Limitations
 
@@ -117,3 +118,7 @@ npm start       # Launch Firefox with FlowTube loaded
 - **Refresh delay** — changes to Watch Later appear after the next homepage refresh or navigation.
 - **Supported sites** — `m.youtube.com`, YouTube Music, Chrome, and Edge are not covered.
 - **Permanent install needs signing** — Firefox and Zen require a signed XPI for a non-temporary install.
+
+## License
+
+FlowTube is licensed under the [MIT License](./LICENSE).

@@ -9,7 +9,10 @@
   'use strict';
 
   const CACHE_KEY = 'wlh:watch-later:v1';
-  const CACHE_VERSION = 1;
+  // Version 2 stores videos per signed-in account/channel instead of a single
+  // flat list, so two accounts in one browser never share cards.
+  const CACHE_VERSION = 2;
+  const MAX_CACHE_ACCOUNTS = 4;
   const MAX_PAGES = 10;
   const MAX_VIDEOS = 500;
 
@@ -496,13 +499,78 @@
     };
   }
 
-  function serializeCache(videos) {
-    return JSON.stringify({
-      version: CACHE_VERSION,
-      videos: (Array.isArray(videos) ? videos : [])
-        .map(sanitizeVideo)
-        .filter(Boolean),
-    });
+  function sessionIdentity(config) {
+    const source = config && typeof config === 'object' ? config : {};
+    const rawIndex = source.sessionIndex;
+    let index = 0;
+    if (typeof rawIndex === 'number' && Number.isInteger(rawIndex) && rawIndex >= 0) {
+      index = rawIndex;
+    } else if (typeof rawIndex === 'string' && /^\d+$/.test(rawIndex.trim())) {
+      index = Number(rawIndex.trim());
+    }
+    const rawDelegated = source.delegatedSessionId;
+    const delegated = typeof rawDelegated === 'string' ? rawDelegated.trim() : '';
+    return {
+      index,
+      delegated,
+      key: delegated ? `u${index}:${delegated}` : `u${index}`,
+    };
+  }
+
+  // Mirrors what YouTube's own web client sends: X-Goog-AuthUser is
+  // SESSION_INDEX (which signed-in Google account the tab is using) and
+  // X-Goog-PageId is DELEGATED_SESSION_ID (a brand channel under it).
+  function browseHeaders(config, authorization) {
+    const identity = sessionIdentity(config);
+    const headers = {
+      'Content-Type': 'application/json',
+      Authorization: authorization,
+      'X-Origin': 'https://www.youtube.com',
+      'X-Goog-AuthUser': String(identity.index),
+    };
+    if (identity.delegated) headers['X-Goog-PageId'] = identity.delegated;
+    if (config && config.visitorData) {
+      headers['X-Goog-Visitor-Id'] = String(config.visitorData);
+    }
+    if (config && config.clientName !== undefined && config.clientName !== null) {
+      headers['X-Youtube-Client-Name'] = String(config.clientName);
+    }
+    if (config && config.clientVersion) {
+      headers['X-Youtube-Client-Version'] = String(config.clientVersion);
+    }
+    return headers;
+  }
+
+  // For a brand channel the innertube body must carry user.onBehalfOfUser as
+  // well as X-Goog-PageId. The original context object is left untouched.
+  function browseContext(config) {
+    const context = config && config.context;
+    if (!context || typeof context !== 'object') return context;
+    const identity = sessionIdentity(config);
+    if (!identity.delegated) return context;
+    const user = context.user && typeof context.user === 'object' ? context.user : {};
+    return { ...context, user: { ...user, onBehalfOfUser: identity.delegated } };
+  }
+
+  function normalizeAccounts(accounts) {
+    const normalized = {};
+    if (!accounts || typeof accounts !== 'object' || Array.isArray(accounts)) return normalized;
+    for (const [key, videos] of Object.entries(accounts)) {
+      if (typeof key !== 'string' || !key || !Array.isArray(videos)) continue;
+      normalized[key] = videos.map(sanitizeVideo).filter(Boolean);
+    }
+    return normalized;
+  }
+
+  function serializeCache(state) {
+    const source = state && typeof state === 'object' ? state : {};
+    const accounts = normalizeAccounts(source.accounts);
+    for (const key of Object.keys(accounts)) {
+      accounts[key] = accounts[key].slice(0, MAX_VIDEOS);
+    }
+    const last =
+      typeof source.last === 'string' && Object.hasOwn(accounts, source.last) ? source.last : null;
+    return JSON.stringify({ version: CACHE_VERSION, last, accounts });
   }
 
   function parseCache(raw) {
@@ -513,20 +581,65 @@
     } catch {
       return null;
     }
-    if (
-      !parsed ||
-      typeof parsed !== 'object' ||
-      parsed.version !== CACHE_VERSION ||
-      !Array.isArray(parsed.videos)
-    ) {
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (parsed.version !== CACHE_VERSION) return null;
+    if (!parsed.accounts || typeof parsed.accounts !== 'object' || Array.isArray(parsed.accounts)) {
       return null;
     }
-    return parsed.videos.map(sanitizeVideo).filter(Boolean);
+    const accounts = normalizeAccounts(parsed.accounts);
+    const last =
+      typeof parsed.last === 'string' && Object.hasOwn(accounts, parsed.last) ? parsed.last : null;
+    return { last, accounts };
+  }
+
+  // Returns the cached videos for one identity key. Passing null/undefined
+  // (ytcfg not available yet) falls back to the most recently saved account;
+  // a known identity never sees another account's videos.
+  function cacheVideosFor(state, identityKey) {
+    if (!state || typeof state !== 'object') return null;
+    const accounts = state.accounts && typeof state.accounts === 'object' ? state.accounts : null;
+    if (!accounts) return null;
+    let key;
+    if (identityKey === null || identityKey === undefined) {
+      key = typeof state.last === 'string' && state.last ? state.last : null;
+    } else if (typeof identityKey === 'string') {
+      key = identityKey;
+    } else {
+      return null;
+    }
+    if (!key) return null;
+    const videos = accounts[key];
+    if (!Array.isArray(videos) || !videos.length) return null;
+    return videos;
+  }
+
+  function putCachedVideos(state, identityKey, videos) {
+    const key = typeof identityKey === 'string' && identityKey ? identityKey : null;
+    const base = state && typeof state === 'object' ? state : null;
+    if (!key) {
+      return base
+        ? {
+            last: typeof base.last === 'string' ? base.last : null,
+            accounts: { ...(base.accounts && typeof base.accounts === 'object' ? base.accounts : {}) },
+          }
+        : { last: null, accounts: {} };
+    }
+    const accounts = {
+      ...(base && base.accounts && typeof base.accounts === 'object' ? base.accounts : {}),
+    };
+    accounts[key] = Array.isArray(videos) ? videos : [];
+    for (const oldKey of Object.keys(accounts)) {
+      if (Object.keys(accounts).length <= MAX_CACHE_ACCOUNTS) break;
+      if (oldKey === key) continue;
+      delete accounts[oldKey];
+    }
+    return { last: key, accounts };
   }
 
   return {
     CACHE_KEY,
     CACHE_VERSION,
+    MAX_CACHE_ACCOUNTS,
     MAX_PAGES,
     MAX_VIDEOS,
     extractWatchLaterPage,
@@ -534,7 +647,12 @@
     buildFeedItems,
     replaceHomeFeed,
     hashVideos,
+    sessionIdentity,
+    browseHeaders,
+    browseContext,
     serializeCache,
     parseCache,
+    cacheVideosFor,
+    putCachedVideos,
   };
 });

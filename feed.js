@@ -13,9 +13,14 @@
   const CONFIG_POLL_MS = 100;
   const FETCH_TIMEOUT_MS = 15000;
 
-  let cachedVideos = loadCachedVideos();
+  let cacheState = loadCacheState();
+  // Identity key ('u0', 'u1:UC…') the in-memory videos belong to. undefined =
+  // not resolved yet, null = ytcfg not available yet (fall back to last used).
+  let cachedKey;
+  let cachedVideos = null;
   let homeVisitActive = false;
   let refreshStarted = false;
+  let refreshKey = null;
   const reloadAttempts = new Set();
 
   function isHome() {
@@ -23,31 +28,36 @@
     return path === '/' || path === '';
   }
 
-  function loadCachedVideos() {
+  function currentIdentityKey() {
+    const config = readConfig();
+    return config ? core.sessionIdentity(config).key : null;
+  }
+
+  function loadCacheState() {
     let raw = null;
     try {
       raw = localStorage.getItem(CACHE_KEY);
     } catch {
       return null;
     }
-    const videos = core.parseCache(raw);
-    return videos && videos.length ? videos : null;
+    return core.parseCache(raw);
   }
 
-  function saveCachedVideos(videos) {
+  // Pick the cached videos for the account/channel the tab is actually using.
+  function syncCachedVideos() {
+    const key = currentIdentityKey();
+    if (cachedKey === key) return;
+    cachedKey = key;
+    cachedVideos = core.cacheVideosFor(cacheState, key);
+  }
+
+  function saveCachedVideos(identityKey, videos) {
+    cacheState = core.putCachedVideos(cacheState, identityKey, videos);
     try {
-      localStorage.setItem(CACHE_KEY, core.serializeCache(videos));
+      localStorage.setItem(CACHE_KEY, core.serializeCache(cacheState));
       return true;
     } catch {
       return false;
-    }
-  }
-
-  function clearCachedVideos() {
-    try {
-      localStorage.removeItem(CACHE_KEY);
-    } catch {
-      // Storage is optional; the fallback redirect still works without it.
     }
   }
 
@@ -101,6 +111,8 @@
       clientName: readYtcfgValue(ytcfg, 'INNERTUBE_CONTEXT_CLIENT_NAME'),
       clientVersion: readYtcfgValue(ytcfg, 'INNERTUBE_CONTEXT_CLIENT_VERSION'),
       visitorData: readYtcfgValue(ytcfg, 'VISITOR_DATA'),
+      sessionIndex: readYtcfgValue(ytcfg, 'SESSION_INDEX'),
+      delegatedSessionId: readYtcfgValue(ytcfg, 'DELEGATED_SESSION_ID'),
     };
   }
 
@@ -162,19 +174,7 @@
     const url = `https://www.youtube.com/youtubei/v1/browse?key=${encodeURIComponent(
       config.apiKey,
     )}&prettyPrint=false`;
-    const headers = {
-      'Content-Type': 'application/json',
-      Authorization: authorization,
-      'X-Origin': 'https://www.youtube.com',
-      'X-Goog-AuthUser': '0',
-    };
-    if (config.visitorData) headers['X-Goog-Visitor-Id'] = String(config.visitorData);
-    if (config.clientName !== undefined && config.clientName !== null) {
-      headers['X-Youtube-Client-Name'] = String(config.clientName);
-    }
-    if (config.clientVersion) {
-      headers['X-Youtube-Client-Version'] = String(config.clientVersion);
-    }
+    const headers = core.browseHeaders(config, authorization);
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
@@ -205,10 +205,11 @@
     let videos = [];
     let continuation = null;
     let pageCount = 0;
+    const context = core.browseContext(config);
     while (true) {
       const body = continuation
-        ? { context: config.context, continuation }
-        : { context: config.context, browseId: 'VLWL' };
+        ? { context, continuation }
+        : { context, browseId: 'VLWL' };
       const data = await postBrowse(config, authorization, body);
       const page = core.extractWatchLaterPage(data);
       if (pageCount === 0 && page.error) {
@@ -221,15 +222,19 @@
         break;
       }
     }
-    return videos.slice(0, MAX_VIDEOS);
+    return {
+      videos: videos.slice(0, MAX_VIDEOS),
+      identityKey: core.sessionIdentity(config).key,
+    };
   }
 
-  function requestReload(hash, force) {
-    if (reloadAttempts.has(hash) && !force) return false;
-    reloadAttempts.add(hash);
+  function requestReload(identityKey, hash, force) {
+    const attemptKey = `${identityKey}:${hash}`;
+    if (reloadAttempts.has(attemptKey) && !force) return false;
+    reloadAttempts.add(attemptKey);
     try {
-      if (!force && sessionStorage.getItem(RELOAD_HASH_KEY) === hash) return false;
-      sessionStorage.setItem(RELOAD_HASH_KEY, hash);
+      if (!force && sessionStorage.getItem(RELOAD_HASH_KEY) === attemptKey) return false;
+      sessionStorage.setItem(RELOAD_HASH_KEY, attemptKey);
     } catch {
       // The in-memory guard still prevents a reload loop per page load.
     }
@@ -238,7 +243,9 @@
   }
 
   function patchHomeData(data) {
-    if (!isHome() || !cachedVideos || !cachedVideos.length) return false;
+    if (!isHome()) return false;
+    syncCachedVideos();
+    if (!cachedVideos || !cachedVideos.length) return false;
     const patched = core.replaceHomeFeed(data, cachedVideos);
     if (patched) markReady();
     return patched;
@@ -259,11 +266,21 @@
   }
 
   async function refreshHomeVisit() {
-    const hadCache = !!(cachedVideos && cachedVideos.length);
+    syncCachedVideos();
+    let hadCache = !!(cachedVideos && cachedVideos.length);
     try {
-      const fresh = await fetchWatchLater();
+      const result = await fetchWatchLater();
       if (!isHome()) return;
 
+      // If ytcfg became available (or the account/channel changed) while the
+      // fetch was in flight, re-resolve which cached list applies.
+      if (cachedKey !== result.identityKey) {
+        cachedKey = result.identityKey;
+        cachedVideos = core.cacheVideosFor(cacheState, cachedKey);
+        hadCache = !!(cachedVideos && cachedVideos.length);
+      }
+
+      const fresh = result.videos;
       if (!fresh.length) {
         // Keep an existing cache safe from an unexpected empty response; only
         // an empty result without cache falls back to the playlist page.
@@ -273,17 +290,17 @@
 
       const freshHash = core.hashVideos(fresh);
       const cachedHash = hadCache ? core.hashVideos(cachedVideos) : null;
-      const saved = saveCachedVideos(fresh);
+      const saved = saveCachedVideos(result.identityKey, fresh);
       cachedVideos = fresh;
 
       if (!hadCache) {
-        if (saved && requestReload(freshHash, true)) return;
+        if (saved && requestReload(result.identityKey, freshHash, true)) return;
         if (!homeIsReady()) markFallbackRedirect();
         return;
       }
 
       if (freshHash !== cachedHash) {
-        if (saved && requestReload(freshHash, false)) return;
+        if (saved && requestReload(result.identityKey, freshHash, false)) return;
         return;
       }
 
@@ -299,6 +316,7 @@
 
   function startRefresh() {
     if (refreshStarted) return;
+    refreshKey = currentIdentityKey();
     refreshStarted = true;
     refreshHomeVisit();
   }
@@ -308,6 +326,16 @@
       if (!homeVisitActive) {
         homeVisitActive = true;
         refreshStarted = false;
+      } else {
+        const key = currentIdentityKey();
+        if (key) {
+          if (refreshKey === null) {
+            refreshKey = key;
+          } else if (key !== refreshKey) {
+            // Account or brand channel switched without a full page load.
+            refreshStarted = false;
+          }
+        }
       }
       startRefresh();
     } else {

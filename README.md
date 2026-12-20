@@ -7,7 +7,7 @@
 > Your Watch Later videos on YouTube's homepage — without the recommendations.
 
 [![CI](https://img.shields.io/github/actions/workflow/status/chameauu/FlowTube/ci.yml?branch=main&style=flat-square)](https://github.com/chameauu/FlowTube/actions/workflows/ci.yml)
-![Manifest version](https://img.shields.io/badge/manifest-0.1.0-blue?style=flat-square)
+![Manifest version](https://img.shields.io/badge/manifest-0.1.2-blue?style=flat-square)
 ![Firefox](https://img.shields.io/badge/Firefox-140%2B-FF7139?style=flat-square)
 ![Zen Browser](https://img.shields.io/badge/Zen%20Browser-compatible-FF7139?style=flat-square)
 ![Permissions](https://img.shields.io/badge/permissions-none-brightgreen?style=flat-square)
@@ -75,12 +75,12 @@ Clicking a Watch Later card opens the video. Changes made to Watch Later elsewhe
 FlowTube runs entirely in the YouTube tab. There is no background script, backend, options page, or configuration file.
 
 - **Two content-script worlds at `document_start`:** `content.js` and `content.css` run in the isolated world to track navigation and hide recommendation surfaces. `feed-core.js` and `feed.js` run in the page's MAIN world to patch home feed data.
-- **Same-origin Watch Later fetch:** `feed.js` reads a `localStorage` cache so cards can be injected before YouTube renders, then refreshes from YouTube's `/youtubei/v1/browse` endpoint for playlist `VLWL` and its continuation pages. It uses the page's existing session and a transient `SAPISIDHASH` header derived in-page; cookies and tokens are never exported or cached.
+- **Same-origin Watch Later fetch:** `feed.js` reads a `localStorage` cache so cards can be injected before YouTube renders, then refreshes from YouTube's `/youtubei/v1/browse` endpoint for playlist `VLWL` and its continuation pages. It uses the page's existing session and a transient `SAPISIDHASH` header derived in-page; cookies and tokens are never exported or cached. The request follows the signed-in Google account and brand channel the YouTube tab is currently using, the same way YouTube's own web client does (`X-Goog-AuthUser` from the page's `SESSION_INDEX`, `X-Goog-PageId` and `onBehalfOfUser` for a brand channel).
 - **Native cards, no recommendation flash:** `feed.js` hooks `window.ytInitialData` and `yt-page-data-fetched`, then replaces `richGridRenderer.contents` with native `lockupViewModel` cards before the grid renders. The homepage stays hidden until `html.wlh-ready` is set.
 - **Fallback:** if Watch Later cannot be supplied, or the grid is not ready within 20 seconds, `content.js` redirects to `https://www.youtube.com/playlist?list=WL`.
 - **Recommendations hidden:** CSS hides `#related` and the watch-next secondary renderer on watch pages, and the secondary column on the Watch Later playlist page. The playlist panel remains visible.
 
-Fixed limits: up to 10 pages / 500 videos per sync, with cached data stored under `wlh:watch-later:v1` in page-local `localStorage` as video metadata and progress only.
+Fixed limits: up to 10 pages / 500 videos per sync, with cached data stored under `wlh:watch-later:v1` in page-local `localStorage` as video metadata and progress only. The cache keeps a separate list per signed-in account and brand channel (up to 4), so two accounts in the same browser do not see each other's cards.
 
 ## Development
 
@@ -92,7 +92,7 @@ npm run build   # Package the extension into web-ext-artifacts/
 npm start       # Launch Firefox with FlowTube loaded
 ```
 
-`npm run build` produces `web-ext-artifacts/flowtube-0.1.0.zip` containing only the extension files. GitHub Actions runs the tests, lint, and build on pushes to `main` and on pull requests; see [`.github/workflows/ci.yml`](./.github/workflows/ci.yml).
+`npm run build` produces `web-ext-artifacts/flowtube-0.1.2.zip` containing only the extension files. GitHub Actions runs the tests, lint, and build on pushes to `main` and on pull requests; see [`.github/workflows/ci.yml`](./.github/workflows/ci.yml).
 
 ## Files
 
